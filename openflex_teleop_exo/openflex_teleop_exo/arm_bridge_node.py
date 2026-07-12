@@ -47,6 +47,8 @@ class OpenFlexArmBridgeNode(Node):
         super().__init__('openflex_arm_bridge_node')
         self.declare_parameter('max_joint_diff_rad', 0.873)
         self.declare_parameter('interpolation_duration', 3.0)
+        self.declare_parameter('min_interpolation_duration', 0.2)
+        self.declare_parameter('interpolation_speed_rad_s', 0.3)
         self.declare_parameter('interpolation_rate_hz', 50.0)
         self.declare_parameter('enable_safety_check', True)
         self.declare_parameter('gripper_scaling_factor', 0.02)
@@ -55,7 +57,9 @@ class OpenFlexArmBridgeNode(Node):
         self.declare_parameter('buttons_active_low', True)
 
         self.max_joint_diff = float(self.get_parameter('max_joint_diff_rad').value)
-        self.interpolation_duration = float(self.get_parameter('interpolation_duration').value)
+        self.max_interpolation_duration = float(self.get_parameter('interpolation_duration').value)
+        self.min_interpolation_duration = float(self.get_parameter('min_interpolation_duration').value)
+        self.interpolation_speed = float(self.get_parameter('interpolation_speed_rad_s').value)
         self.interpolation_rate = float(self.get_parameter('interpolation_rate_hz').value)
         self.enable_safety_check = bool(self.get_parameter('enable_safety_check').value)
         self.gripper_scale = float(self.get_parameter('gripper_scaling_factor').value)
@@ -77,6 +81,8 @@ class OpenFlexArmBridgeNode(Node):
         self.right_interp_target = None
         self.left_interp_time = None
         self.right_interp_time = None
+        self.left_interp_duration = self.max_interpolation_duration
+        self.right_interp_duration = self.max_interpolation_duration
         self.left_ready = False
         self.right_ready = False
         self.left_first_command = True
@@ -102,7 +108,9 @@ class OpenFlexArmBridgeNode(Node):
         self.timer = self.create_timer(1.0 / self.interpolation_rate, self._tick)
         self.get_logger().info(
             f'OpenFlex arm bridge started, safety={self.enable_safety_check}, '
-            f'max_diff={self.max_joint_diff:.3f}, duration={self.interpolation_duration}s, '
+            f'max_diff={self.max_joint_diff:.3f} rad, '
+            f'duration={self.min_interpolation_duration:.2f}–{self.max_interpolation_duration:.1f}s '
+            f'(adaptive, speed={self.interpolation_speed:.2f} rad/s), '
             f'interpolation={self.interpolation_type}, '
             f'reset_button=buttons[{self.reset_button_index}], '
             f'gripper_scale={self.gripper_scale:.4f}'
@@ -146,6 +154,15 @@ class OpenFlexArmBridgeNode(Node):
             )
         self.reset_pressed_last = pressed
 
+    def _compute_interpolation_duration(self, target, current):
+        """Return an adaptive duration so every joint moves at or below
+        ``interpolation_speed`` rad/s."""
+        max_diff = float(np.max(np.abs(np.array(target, dtype=float)
+                                       - np.array(current, dtype=float))))
+        duration = max_diff / max(self.interpolation_speed, 0.01)
+        return float(np.clip(duration, self.min_interpolation_duration,
+                             self.max_interpolation_duration))
+
     def _process(self, side: str, msg: JointState):
         if len(msg.position) < 7:
             return
@@ -185,10 +202,11 @@ class OpenFlexArmBridgeNode(Node):
                 self.left_interp_start = current.copy()
                 self.left_interp_target = target.copy()
                 self.left_interp_time = time.time()
+                self.left_interp_duration = self._compute_interpolation_duration(target, current)
                 self.left_gripper_target = gripper
                 if self.interpolation_type == 'scurve':
                     self.left_interp_profile = SCurvePositionProfile(
-                        current, target, self.interpolation_duration)
+                        current, target, self.left_interp_duration)
                 else:
                     self.left_interp_profile = None
             else:
@@ -196,10 +214,11 @@ class OpenFlexArmBridgeNode(Node):
                 self.right_interp_start = current.copy()
                 self.right_interp_target = target.copy()
                 self.right_interp_time = time.time()
+                self.right_interp_duration = self._compute_interpolation_duration(target, current)
                 self.right_gripper_target = gripper
                 if self.interpolation_type == 'scurve':
                     self.right_interp_profile = SCurvePositionProfile(
-                        current, target, self.interpolation_duration)
+                        current, target, self.right_interp_duration)
                 else:
                     self.right_interp_profile = None
         elif side == 'left':
@@ -211,9 +230,10 @@ class OpenFlexArmBridgeNode(Node):
                 self.left_interp_start = cur_cmd.copy()
                 self.left_interp_target = target.copy()
                 self.left_interp_time = time.time()
+                self.left_interp_duration = self._compute_interpolation_duration(target, cur_cmd)
                 if self.interpolation_type == 'scurve':
                     self.left_interp_profile = SCurvePositionProfile(
-                        self.left_interp_start, self.left_interp_target, self.interpolation_duration)
+                        self.left_interp_start, self.left_interp_target, self.left_interp_duration)
             else:
                 self._publish(side, target, gripper)
         else:
@@ -225,9 +245,10 @@ class OpenFlexArmBridgeNode(Node):
                 self.right_interp_start = cur_cmd.copy()
                 self.right_interp_target = target.copy()
                 self.right_interp_time = time.time()
+                self.right_interp_duration = self._compute_interpolation_duration(target, cur_cmd)
                 if self.interpolation_type == 'scurve':
                     self.right_interp_profile = SCurvePositionProfile(
-                        self.right_interp_start, self.right_interp_target, self.interpolation_duration)
+                        self.right_interp_start, self.right_interp_target, self.right_interp_duration)
             else:
                 self._publish(side, target, gripper)
 
@@ -253,7 +274,7 @@ class OpenFlexArmBridgeNode(Node):
                 cmd = self.left_interp_profile.get_position(elapsed)
                 done = elapsed >= self.left_interp_profile.duration
             else:
-                p = min(elapsed / self.interpolation_duration, 1.0)
+                p = min(elapsed / self.left_interp_duration, 1.0)
                 cmd = self.left_interp_start + (self.left_interp_target - self.left_interp_start) * p
                 done = p >= 1.0
             self.left_current_cmd = cmd.copy()
@@ -267,7 +288,7 @@ class OpenFlexArmBridgeNode(Node):
                 cmd = self.right_interp_profile.get_position(elapsed)
                 done = elapsed >= self.right_interp_profile.duration
             else:
-                p = min(elapsed / self.interpolation_duration, 1.0)
+                p = min(elapsed / self.right_interp_duration, 1.0)
                 cmd = self.right_interp_start + (self.right_interp_target - self.right_interp_start) * p
                 done = p >= 1.0
             self.right_current_cmd = cmd.copy()

@@ -22,6 +22,8 @@ def generate_launch_description():
         DeclareLaunchArgument('enable_safety_check', default_value='true'),
         DeclareLaunchArgument('max_joint_diff_rad', default_value='0.873'),
         DeclareLaunchArgument('interpolation_duration', default_value='3.0'),
+        DeclareLaunchArgument('min_interpolation_duration', default_value='0.2'),
+        DeclareLaunchArgument('interpolation_speed_rad_s', default_value='0.3'),
         DeclareLaunchArgument('interpolation_rate_hz', default_value='50.0'),
         DeclareLaunchArgument('interpolation_type', default_value='scurve'),
         DeclareLaunchArgument('reset_button_index', default_value='4'),
@@ -53,6 +55,8 @@ def generate_launch_description():
             parameters=[{
                 'max_joint_diff_rad': LaunchConfiguration('max_joint_diff_rad'),
                 'interpolation_duration': LaunchConfiguration('interpolation_duration'),
+                'min_interpolation_duration': LaunchConfiguration('min_interpolation_duration'),
+                'interpolation_speed_rad_s': LaunchConfiguration('interpolation_speed_rad_s'),
                 'interpolation_rate_hz': LaunchConfiguration('interpolation_rate_hz'),
                 'enable_safety_check': LaunchConfiguration('enable_safety_check'),
                 'interpolation_type': LaunchConfiguration('interpolation_type'),
