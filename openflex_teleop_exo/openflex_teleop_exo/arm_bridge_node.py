@@ -4,7 +4,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import JointState, Joy
 from std_msgs.msg import Float64MultiArray
 
 
@@ -51,6 +51,8 @@ class OpenFlexArmBridgeNode(Node):
         self.declare_parameter('enable_safety_check', True)
         self.declare_parameter('gripper_scaling_factor', 0.02)
         self.declare_parameter('interpolation_type', 'scurve')
+        self.declare_parameter('reset_button_index', 4)
+        self.declare_parameter('buttons_active_low', True)
 
         self.max_joint_diff = float(self.get_parameter('max_joint_diff_rad').value)
         self.interpolation_duration = float(self.get_parameter('interpolation_duration').value)
@@ -58,6 +60,8 @@ class OpenFlexArmBridgeNode(Node):
         self.enable_safety_check = bool(self.get_parameter('enable_safety_check').value)
         self.gripper_scale = float(self.get_parameter('gripper_scaling_factor').value)
         self.interpolation_type = self.get_parameter('interpolation_type').value.strip().lower()
+        self.reset_button_index = int(self.get_parameter('reset_button_index').value)
+        self.buttons_active_low = bool(self.get_parameter('buttons_active_low').value)
 
         self.left_current = None
         self.right_current = None
@@ -79,10 +83,14 @@ class OpenFlexArmBridgeNode(Node):
         self.right_first_command = True
         self.left_no_state_warned = False
         self.right_no_state_warned = False
+        self.reset_requested = False
+        self.reset_pressed_last = False
+        self.reset_skip_safety_count = 0
 
         self.left_sub = self.create_subscription(JointState, '/left_arm/joint_command', self._left_cb, 10)
         self.right_sub = self.create_subscription(JointState, '/right_arm/joint_command', self._right_cb, 10)
         self.joint_states_sub = self.create_subscription(JointState, '/joint_states', self._joint_states_cb, 10)
+        self.gamepad_sub = self.create_subscription(Joy, '/exo/gamepad_keys', self._gamepad_cb, 10)
 
         self.left_pub = self.create_publisher(Float64MultiArray, '/left_forward_position_controller/commands', 10)
         self.right_pub = self.create_publisher(Float64MultiArray, '/right_forward_position_controller/commands', 10)
@@ -92,6 +100,7 @@ class OpenFlexArmBridgeNode(Node):
             f'OpenFlex arm bridge started, safety={self.enable_safety_check}, '
             f'max_diff={self.max_joint_diff:.3f}, duration={self.interpolation_duration}s, '
             f'interpolation={self.interpolation_type}, '
+            f'reset_button=buttons[{self.reset_button_index}], '
             f'gripper_scale={self.gripper_scale:.4f}'
         )
 
@@ -119,6 +128,20 @@ class OpenFlexArmBridgeNode(Node):
     def _right_cb(self, msg: JointState):
         self._process('right', msg)
 
+    def _gamepad_cb(self, msg: Joy):
+        """Detect rising edge of the reset button to trigger pose re-anchoring."""
+        if len(msg.buttons) <= self.reset_button_index:
+            return
+        raw = int(msg.buttons[self.reset_button_index])
+        pressed = (raw == 0) if self.buttons_active_low else (raw != 0)
+        if pressed and not self.reset_pressed_last:
+            self.reset_requested = True
+            self.get_logger().info(
+                f'Reset button pressed (buttons[{self.reset_button_index}]) — '
+                f'will re-anchor arms to current EXO pose'
+            )
+        self.reset_pressed_last = pressed
+
     def _process(self, side: str, msg: JointState):
         if len(msg.position) < 7:
             return
@@ -139,12 +162,20 @@ class OpenFlexArmBridgeNode(Node):
             self.left_first_command = False
         else:
             self.right_first_command = False
-        if first and self.enable_safety_check:
-            diffs = np.abs(target - current)
-            max_diff = float(np.max(diffs))
-            if max_diff > self.max_joint_diff:
-                self._log_safety_failure(side, current, target, diffs)
-                raise SystemExit('safety check failed')
+
+        if first:
+            do_safety_check = self.enable_safety_check and self.reset_skip_safety_count <= 0
+            if self.reset_skip_safety_count > 0:
+                self.reset_skip_safety_count -= 1
+                self.get_logger().info(
+                    f'[{side.upper()}] safety check skipped for reset-triggered interpolation'
+                )
+            if do_safety_check:
+                diffs = np.abs(target - current)
+                max_diff = float(np.max(diffs))
+                if max_diff > self.max_joint_diff:
+                    self._log_safety_failure(side, current, target, diffs)
+                    raise SystemExit('safety check failed')
             if side == 'left':
                 self.left_interp = True
                 self.left_interp_start = current.copy()
@@ -175,6 +206,20 @@ class OpenFlexArmBridgeNode(Node):
                 self._publish(side, target, gripper)
 
     def _tick(self):
+        if self.reset_requested:
+            self.left_interp = False
+            self.right_interp = False
+            self.left_interp_profile = None
+            self.right_interp_profile = None
+            self.left_first_command = True
+            self.right_first_command = True
+            self.reset_skip_safety_count = 2
+            self.reset_requested = False
+            self.get_logger().info(
+                'Reset: cancelled ongoing interpolation, '
+                'waiting for next EXO data to re-anchor'
+            )
+
         now = time.time()
         if self.left_interp:
             elapsed = now - self.left_interp_time

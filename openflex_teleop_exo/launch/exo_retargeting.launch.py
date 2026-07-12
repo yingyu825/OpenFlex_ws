@@ -24,6 +24,7 @@ def generate_launch_description():
         DeclareLaunchArgument('interpolation_duration', default_value='3.0'),
         DeclareLaunchArgument('interpolation_rate_hz', default_value='50.0'),
         DeclareLaunchArgument('interpolation_type', default_value='scurve'),
+        DeclareLaunchArgument('reset_button_index', default_value='4'),
         DeclareLaunchArgument('config_file', default_value=default_config),
         DeclareLaunchArgument('arm_config_file', default_value=PathJoinSubstitution([
             FindPackageShare('openflex_teleop_exo'),
@@ -55,6 +56,7 @@ def generate_launch_description():
                 'interpolation_rate_hz': LaunchConfiguration('interpolation_rate_hz'),
                 'enable_safety_check': LaunchConfiguration('enable_safety_check'),
                 'interpolation_type': LaunchConfiguration('interpolation_type'),
+                'reset_button_index': LaunchConfiguration('reset_button_index'),
             }],
         ),
         Node(
