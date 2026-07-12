@@ -83,6 +83,10 @@ class OpenFlexArmBridgeNode(Node):
         self.right_first_command = True
         self.left_no_state_warned = False
         self.right_no_state_warned = False
+        self.left_gripper_target = 0.0
+        self.right_gripper_target = 0.0
+        self.left_current_cmd = None
+        self.right_current_cmd = None
         self.reset_requested = False
         self.reset_pressed_last = False
         self.reset_skip_safety_count = 0
@@ -181,6 +185,7 @@ class OpenFlexArmBridgeNode(Node):
                 self.left_interp_start = current.copy()
                 self.left_interp_target = target.copy()
                 self.left_interp_time = time.time()
+                self.left_gripper_target = gripper
                 if self.interpolation_type == 'scurve':
                     self.left_interp_profile = SCurvePositionProfile(
                         current, target, self.interpolation_duration)
@@ -191,6 +196,7 @@ class OpenFlexArmBridgeNode(Node):
                 self.right_interp_start = current.copy()
                 self.right_interp_target = target.copy()
                 self.right_interp_time = time.time()
+                self.right_gripper_target = gripper
                 if self.interpolation_type == 'scurve':
                     self.right_interp_profile = SCurvePositionProfile(
                         current, target, self.interpolation_duration)
@@ -198,11 +204,31 @@ class OpenFlexArmBridgeNode(Node):
                     self.right_interp_profile = None
         elif side == 'left':
             self.left_target = target
-            if not self.left_interp:
+            self.left_gripper_target = gripper
+            if self.left_interp:
+                # Re-anchor interpolation from current interpolated position to new target
+                cur_cmd = self.left_current_cmd if self.left_current_cmd is not None else current
+                self.left_interp_start = cur_cmd.copy()
+                self.left_interp_target = target.copy()
+                self.left_interp_time = time.time()
+                if self.interpolation_type == 'scurve':
+                    self.left_interp_profile = SCurvePositionProfile(
+                        self.left_interp_start, self.left_interp_target, self.interpolation_duration)
+            else:
                 self._publish(side, target, gripper)
         else:
             self.right_target = target
-            if not self.right_interp:
+            self.right_gripper_target = gripper
+            if self.right_interp:
+                # Re-anchor interpolation from current interpolated position to new target
+                cur_cmd = self.right_current_cmd if self.right_current_cmd is not None else current
+                self.right_interp_start = cur_cmd.copy()
+                self.right_interp_target = target.copy()
+                self.right_interp_time = time.time()
+                if self.interpolation_type == 'scurve':
+                    self.right_interp_profile = SCurvePositionProfile(
+                        self.right_interp_start, self.right_interp_target, self.interpolation_duration)
+            else:
                 self._publish(side, target, gripper)
 
     def _tick(self):
@@ -230,7 +256,8 @@ class OpenFlexArmBridgeNode(Node):
                 p = min(elapsed / self.interpolation_duration, 1.0)
                 cmd = self.left_interp_start + (self.left_interp_target - self.left_interp_start) * p
                 done = p >= 1.0
-            self._publish('left', cmd, 0.0)
+            self.left_current_cmd = cmd.copy()
+            self._publish('left', cmd, self.left_gripper_target)
             if done:
                 self.left_interp = False
                 self.left_interp_profile = None
@@ -243,7 +270,8 @@ class OpenFlexArmBridgeNode(Node):
                 p = min(elapsed / self.interpolation_duration, 1.0)
                 cmd = self.right_interp_start + (self.right_interp_target - self.right_interp_start) * p
                 done = p >= 1.0
-            self._publish('right', cmd, 0.0)
+            self.right_current_cmd = cmd.copy()
+            self._publish('right', cmd, self.right_gripper_target)
             if done:
                 self.right_interp = False
                 self.right_interp_profile = None

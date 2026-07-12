@@ -80,6 +80,7 @@ class WebSocketTeleoperator(Node):
         self.left_trigger_index = 14
         self.right_trigger_index = 15
 
+        self._lock = threading.Lock()
         self.parser = ExoProtocolParser()
         self.joint_command_pub = self.create_publisher(JointState, self.joint_command_topic, 10)
         self.gamepad_keys_pub = self.create_publisher(Joy, self.gamepad_keys_topic, 10)
@@ -178,46 +179,54 @@ class WebSocketTeleoperator(Node):
             self.get_logger().error(f'Failed to process EXO WebSocket message: {exc}')
 
     def process_and_publish_data(self, parsed_data: Dict):
-        current_time = time.time()
-        if current_time - self.last_publish_time < self.min_publish_interval:
-            self.stats['dropped_by_rate_limit'] += 1
-            return
+        # Guard shared state (rate-limit, stats, control flags) with a lock
+        # so the asyncio thread and main thread do not race.
+        with self._lock:
+            current_time = time.time()
+            if current_time - self.last_publish_time < self.min_publish_interval:
+                self.stats['dropped_by_rate_limit'] += 1
+                return
 
-        left_joystick = parsed_data.get('left_joystick', {})
-        right_joystick = parsed_data.get('right_joystick', {})
-        left_buttons = left_joystick.get('buttons', {})
-        right_buttons = right_joystick.get('buttons', {})
+            left_joystick = parsed_data.get('left_joystick', {})
+            right_joystick = parsed_data.get('right_joystick', {})
+            left_buttons = left_joystick.get('buttons', {})
+            right_buttons = right_joystick.get('buttons', {})
 
-        if not self._switches_allow_publish(left_buttons, right_buttons):
-            return
+            if not self._switches_allow_publish(left_buttons, right_buttons):
+                return
 
-        joint_positions = self.default_joint_positions.copy()
-        if self.enable_left_arm and self.arms_control_enabled:
-            for i, value in enumerate(parsed_data.get('left_arm_joints', [])[:7]):
-                joint_positions[self.left_arm_joint_indices[i]] = float(value)
-        if self.enable_right_arm and self.arms_control_enabled:
-            for i, value in enumerate(parsed_data.get('right_arm_joints', [])[:7]):
-                joint_positions[self.right_arm_joint_indices[i]] = float(value)
+            arms_enabled = self.arms_control_enabled
+            joystick_enabled = self.joystick_control_enabled
 
-        if self.enable_left_joystick and self.joystick_control_enabled:
-            joint_positions[self.left_trigger_index] = self.map_trigger_to_gripper(
-                left_joystick.get('trigger', 1.0))
-        if self.enable_right_joystick and self.joystick_control_enabled:
-            joint_positions[self.right_trigger_index] = self.map_trigger_to_gripper(
-                right_joystick.get('trigger', 1.0))
+            joint_positions = self.default_joint_positions.copy()
+            if self.enable_left_arm and arms_enabled:
+                for i, value in enumerate(parsed_data.get('left_arm_joints', [])[:7]):
+                    joint_positions[self.left_arm_joint_indices[i]] = float(value)
+            if self.enable_right_arm and arms_enabled:
+                for i, value in enumerate(parsed_data.get('right_arm_joints', [])[:7]):
+                    joint_positions[self.right_arm_joint_indices[i]] = float(value)
 
-        joystick_data = {
-            'left_x': float(left_joystick.get('x', 0.0)) if self.enable_left_joystick else 0.0,
-            'left_y': float(left_joystick.get('y', 0.0)) if self.enable_left_joystick else 0.0,
-            'right_x': float(right_joystick.get('x', 0.0)) if self.enable_right_joystick else 0.0,
-            'right_y': float(right_joystick.get('y', 0.0)) if self.enable_right_joystick else 0.0,
-            'left_buttons': left_buttons if self.enable_left_joystick else {},
-            'right_buttons': right_buttons if self.enable_right_joystick else {},
-        }
+            if self.enable_left_joystick and joystick_enabled:
+                joint_positions[self.left_trigger_index] = self.map_trigger_to_gripper(
+                    left_joystick.get('trigger', 1.0))
+            if self.enable_right_joystick and joystick_enabled:
+                joint_positions[self.right_trigger_index] = self.map_trigger_to_gripper(
+                    right_joystick.get('trigger', 1.0))
+
+            joystick_data = {
+                'left_x': float(left_joystick.get('x', 0.0)) if self.enable_left_joystick else 0.0,
+                'left_y': float(left_joystick.get('y', 0.0)) if self.enable_left_joystick else 0.0,
+                'right_x': float(right_joystick.get('x', 0.0)) if self.enable_right_joystick else 0.0,
+                'right_y': float(right_joystick.get('y', 0.0)) if self.enable_right_joystick else 0.0,
+                'left_buttons': left_buttons if self.enable_left_joystick else {},
+                'right_buttons': right_buttons if self.enable_right_joystick else {},
+            }
+            self.last_publish_time = current_time
+            self.stats['total_published'] += 1
+
+        # Publish outside the lock — ROS publishers are thread-safe.
         self.publish_joint_command(joint_positions)
         self.publish_gamepad_keys(joystick_data)
-        self.last_publish_time = current_time
-        self.stats['total_published'] += 1
 
     def _switches_allow_publish(self, left_buttons: Dict, right_buttons: Dict) -> bool:
         if not self.require_switches_up:
@@ -250,33 +259,34 @@ class WebSocketTeleoperator(Node):
         return float(np.clip(trigger_value, 0.0, 1.0) * 0.067)
 
     def detect_button_clicks(self, exo_data):
-        current_time = time.time()
-        left_joystick = exo_data.get('left_joystick', {})
-        right_joystick = exo_data.get('right_joystick', {})
-        left_button_current = left_joystick.get('button', 1)
-        right_button_current = right_joystick.get('button', 1)
+        with self._lock:
+            current_time = time.time()
+            left_joystick = exo_data.get('left_joystick', {})
+            right_joystick = exo_data.get('right_joystick', {})
+            left_button_current = left_joystick.get('button', 1)
+            right_button_current = right_joystick.get('button', 1)
 
-        if self.left_button_last_state == 1 and left_button_current == 0:
-            self.left_button_pressed = True
-            self.left_button_press_start_time = current_time
-        elif self.left_button_last_state == 0 and left_button_current == 1:
-            self.left_button_release_time = current_time
-            self.left_button_press_start_time_saved = self.left_button_press_start_time
-            self.left_button_pressed = False
-            self.left_button_press_start_time = None
+            if self.left_button_last_state == 1 and left_button_current == 0:
+                self.left_button_pressed = True
+                self.left_button_press_start_time = current_time
+            elif self.left_button_last_state == 0 and left_button_current == 1:
+                self.left_button_release_time = current_time
+                self.left_button_press_start_time_saved = self.left_button_press_start_time
+                self.left_button_pressed = False
+                self.left_button_press_start_time = None
 
-        if self.right_button_last_state == 1 and right_button_current == 0:
-            self.right_button_pressed = True
-            self.right_button_press_start_time = current_time
-        elif self.right_button_last_state == 0 and right_button_current == 1:
-            self.right_button_release_time = current_time
-            self.right_button_press_start_time_saved = self.right_button_press_start_time
-            self.right_button_pressed = False
-            self.right_button_press_start_time = None
+            if self.right_button_last_state == 1 and right_button_current == 0:
+                self.right_button_pressed = True
+                self.right_button_press_start_time = current_time
+            elif self.right_button_last_state == 0 and right_button_current == 1:
+                self.right_button_release_time = current_time
+                self.right_button_press_start_time_saved = self.right_button_press_start_time
+                self.right_button_pressed = False
+                self.right_button_press_start_time = None
 
-        self.check_dual_release_with_tolerance(current_time)
-        self.left_button_last_state = left_button_current
-        self.right_button_last_state = right_button_current
+            self.check_dual_release_with_tolerance(current_time)
+            self.left_button_last_state = left_button_current
+            self.right_button_last_state = right_button_current
 
     def check_dual_release_with_tolerance(self, current_time):
         if self.left_button_release_time is None or self.right_button_release_time is None:
@@ -310,10 +320,11 @@ class WebSocketTeleoperator(Node):
         self.right_button_press_start_time_saved = None
 
     def toggle_control_state(self):
-        if self.enable_left_arm and self.enable_right_arm:
-            self.arms_control_enabled = not self.arms_control_enabled
-        if self.enable_left_joystick and self.enable_right_joystick and self.enable_vehicle_control:
-            self.joystick_control_enabled = not self.joystick_control_enabled
+        with self._lock:
+            if self.enable_left_arm and self.enable_right_arm:
+                self.arms_control_enabled = not self.arms_control_enabled
+            if self.enable_left_joystick and self.enable_right_joystick and self.enable_vehicle_control:
+                self.joystick_control_enabled = not self.joystick_control_enabled
 
     def publish_joint_command(self, positions):
         joint_cmd = JointState()
