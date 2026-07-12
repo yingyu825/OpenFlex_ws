@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
+import select
+import sys
 import time
 
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState, Joy
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Empty, Float64MultiArray
 
 
 class SCurvePositionProfile:
@@ -55,6 +57,9 @@ class OpenFlexArmBridgeNode(Node):
         self.declare_parameter('interpolation_type', 'scurve')
         self.declare_parameter('reset_button_index', 4)
         self.declare_parameter('buttons_active_low', True)
+        self.declare_parameter('reset_topic', '~/reset')
+        self.declare_parameter('enable_keyboard_reset', False)
+        self.declare_parameter('keyboard_reset_key', 'r')
 
         self.max_joint_diff = float(self.get_parameter('max_joint_diff_rad').value)
         self.max_interpolation_duration = float(self.get_parameter('interpolation_duration').value)
@@ -66,6 +71,9 @@ class OpenFlexArmBridgeNode(Node):
         self.interpolation_type = self.get_parameter('interpolation_type').value.strip().lower()
         self.reset_button_index = int(self.get_parameter('reset_button_index').value)
         self.buttons_active_low = bool(self.get_parameter('buttons_active_low').value)
+        reset_topic = self.get_parameter('reset_topic').value
+        self.enable_keyboard_reset = bool(self.get_parameter('enable_keyboard_reset').value)
+        self.keyboard_reset_key = self.get_parameter('keyboard_reset_key').value
 
         self.left_current = None
         self.right_current = None
@@ -101,6 +109,20 @@ class OpenFlexArmBridgeNode(Node):
         self.right_sub = self.create_subscription(JointState, '/right_arm/joint_command', self._right_cb, 10)
         self.joint_states_sub = self.create_subscription(JointState, '/joint_states', self._joint_states_cb, 10)
         self.gamepad_sub = self.create_subscription(Joy, '/exo/gamepad_keys', self._gamepad_cb, 10)
+        self.reset_sub = self.create_subscription(Empty, reset_topic, self._reset_topic_cb, 10)
+
+        # Optional keyboard reset listener (non-blocking stdin poll).
+        self._old_term_settings = None
+        if self.enable_keyboard_reset:
+            try:
+                import termios
+                import tty
+                self._old_term_settings = termios.tcgetattr(sys.stdin)
+                tty.setcbreak(sys.stdin.fileno())
+                self.get_logger().info(
+                    f'Keyboard reset enabled — press {self.keyboard_reset_key!r} to re-anchor arms')
+            except Exception as exc:
+                self.get_logger().warn(f'Cannot set up keyboard reset: {exc}')
 
         self.left_pub = self.create_publisher(Float64MultiArray, '/left_forward_position_controller/commands', 10)
         self.right_pub = self.create_publisher(Float64MultiArray, '/right_forward_position_controller/commands', 10)
@@ -153,6 +175,11 @@ class OpenFlexArmBridgeNode(Node):
                 f'will re-anchor arms to current EXO pose'
             )
         self.reset_pressed_last = pressed
+
+    def _reset_topic_cb(self, msg: Empty):
+        """Topic-based reset trigger — any publisher can request re-anchoring."""
+        self.reset_requested = True
+        self.get_logger().info('Reset requested via topic — will re-anchor arms')
 
     def _compute_interpolation_duration(self, target, current):
         """Return an adaptive duration so every joint moves at or below
@@ -253,6 +280,18 @@ class OpenFlexArmBridgeNode(Node):
                 self._publish(side, target, gripper)
 
     def _tick(self):
+        # --- keyboard reset (non-blocking stdin poll) ---
+        if self.enable_keyboard_reset and select.select([sys.stdin], [], [], 0)[0]:
+            try:
+                ch = sys.stdin.read(1)
+                if ch == self.keyboard_reset_key:
+                    self.reset_requested = True
+                    self.get_logger().info(
+                        f'Keyboard reset triggered (key={self.keyboard_reset_key!r}) — '
+                        f'will re-anchor arms')
+            except Exception:
+                pass  # ignore transient read errors
+
         if self.reset_requested:
             self.left_interp = False
             self.right_interp = False
@@ -325,6 +364,16 @@ class OpenFlexArmBridgeNode(Node):
             self.left_pub.publish(msg)
         else:
             self.right_pub.publish(msg)
+
+    def destroy_node(self):
+        """Restore terminal settings before shutdown."""
+        if self._old_term_settings is not None:
+            try:
+                import termios
+                termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._old_term_settings)
+            except Exception:
+                pass
+        super().destroy_node()
 
 
 def main(args=None):

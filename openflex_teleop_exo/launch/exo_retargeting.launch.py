@@ -27,6 +27,8 @@ def generate_launch_description():
         DeclareLaunchArgument('interpolation_rate_hz', default_value='50.0'),
         DeclareLaunchArgument('interpolation_type', default_value='scurve'),
         DeclareLaunchArgument('reset_button_index', default_value='4'),
+        DeclareLaunchArgument('enable_keyboard_reset', default_value='false'),
+        DeclareLaunchArgument('keyboard_reset_key', default_value='r'),
         DeclareLaunchArgument('config_file', default_value=default_config),
         DeclareLaunchArgument('arm_config_file', default_value=PathJoinSubstitution([
             FindPackageShare('openflex_teleop_exo'),
@@ -61,6 +63,8 @@ def generate_launch_description():
                 'enable_safety_check': LaunchConfiguration('enable_safety_check'),
                 'interpolation_type': LaunchConfiguration('interpolation_type'),
                 'reset_button_index': LaunchConfiguration('reset_button_index'),
+                'enable_keyboard_reset': LaunchConfiguration('enable_keyboard_reset'),
+                'keyboard_reset_key': LaunchConfiguration('keyboard_reset_key'),
             }],
         ),
         Node(
