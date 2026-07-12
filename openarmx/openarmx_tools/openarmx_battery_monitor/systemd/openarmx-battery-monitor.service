@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenArmX JD Battery Monitor (RS485)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=openarmx
+Group=openarmx
+SupplementaryGroups=dialout
+EnvironmentFile=-/etc/default/openarmx-battery-monitor
+WorkingDirectory=/home/openarmx/openarmx_ws_1
+ExecStart=/home/openarmx/openarmx_ws_1/install/openarmx_battery_monitor/share/openarmx_battery_monitor/scripts/run_battery_monitor_systemd.sh
+Restart=always
+RestartSec=1
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

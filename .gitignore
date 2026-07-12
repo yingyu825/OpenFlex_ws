@@ -1,0 +1,38 @@
+# Build / install / log
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+.eggs/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ROS / colcon
+CATKIN_IGNORE
+COLCON_IGNORE
+
+# Local tooling / config
+.claude/
+.agents/
+.codex
+.pytest_cache/
+.tox/
+
+# Misc
+*.AppImage
+*.deb

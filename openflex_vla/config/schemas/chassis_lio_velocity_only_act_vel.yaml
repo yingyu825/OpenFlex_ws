@@ -1,0 +1,99 @@
+schema_name: chassis_lio_velocity_only_act_vel
+version: 1
+observations:
+  chassis:
+    lio_pose:
+      enabled: false
+      topic: /fastlio2/lio_odom
+      relative: episode
+      fields:
+        x: true
+        y: true
+        theta: true
+    lio_velocity:
+      enabled: true
+      topic: /fastlio2/lio_odom
+      fields:
+        vx: true
+        vy: true
+        wz: true
+    map_pose:
+      enabled: false
+      source: tf
+      map_frame: map
+      base_frame: base_link
+      fields:
+        x: true
+        y: true
+        theta: true
+    fk_velocity:
+      enabled: false
+      topic: /odom
+      fields:
+        vx: true
+        vy: true
+        wz: true
+    imu:
+      enabled: false
+      topic: /livox/imu
+      fields:
+        angular_vel_x: true
+        angular_vel_y: true
+        angular_vel_z: true
+        linear_acc_x: true
+        linear_acc_y: true
+        linear_acc_z: true
+  arms:
+    left:
+      enabled: true
+      positions: true
+    right:
+      enabled: true
+      positions: true
+  head:
+    enabled: true
+    positions: true
+  lift:
+    enabled: false
+    position: false
+    velocity: false
+  cameras:
+    right_wrist:
+      enabled: true
+      rgb: true
+      depth: false
+    left_wrist:
+      enabled: true
+      rgb: true
+      depth: false
+    head:
+      enabled: true
+      rgb: true
+      depth: false
+    base:
+      enabled: false
+      rgb: true
+      depth: false
+actions:
+  chassis:
+    velocity:
+      enabled: true
+      source_topic: /cmd_vel
+      command_topic: /cmd_vel
+      fields:
+        vx: true
+        vy: true
+        wz: true
+  arms:
+    left:
+      enabled: true
+      positions: true
+    right:
+      enabled: true
+      positions: true
+  head:
+    enabled: true
+    positions: true
+  lift:
+    enabled: false
+    velocity: false

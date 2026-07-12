@@ -1,0 +1,85 @@
+camera_config_name: openflex_default_cameras_30fps
+version: 1
+
+defaults:
+  use_compressed: true
+  jpeg_quality: 90
+  fps: 30
+  color_mode: RGB
+  rotation: NO_ROTATION
+  # Use best_effort for live camera streams. A reliable subscriber can backpressure
+  # the compressed image transport and make async_read wait for the full 300 ms
+  # timeout when a fresh frame is not delivered.
+  qos_reliability: best_effort
+  queue_size: 1
+  depth_visualization_channels: 3
+  depth_use_compressed: false
+
+cameras:
+  right_wrist:
+    launch_name: cam_right
+    camera_model: D405
+    serial_no: "218622270388"
+    # 218622270388 old one
+    # 427622273267 new
+    rgb_topic: /cam_right/color/image/compressed
+    raw_rgb_topic: /cam_right/color/image
+    depth_topic: /cam_right/depth/image
+    depth_compressed_topic: /cam_right/depth/image/compressedDepth
+    width: 320
+    height: 240
+    launch_width: 480
+    launch_height: 270
+    launch_fps: 30
+    depth_near_mm: 70.0
+    depth_far_mm: 1000.0
+
+  left_wrist:
+    launch_name: cam_left
+    camera_model: D405
+    serial_no: "218622270507"
+    rgb_topic: /cam_left/color/image/compressed
+    raw_rgb_topic: /cam_left/color/image
+    depth_topic: /cam_left/depth/image
+    depth_compressed_topic: /cam_left/depth/image/compressedDepth
+    width: 320
+    height: 240
+    launch_width: 480
+    launch_height: 270
+    launch_fps: 30
+    depth_near_mm: 70.0
+    depth_far_mm: 1000.0
+
+  head:
+    launch_name: cam_head
+    camera_model: D435i
+    serial_no: "254322074559"
+    rgb_topic: /cam_head/color/image/compressed
+    raw_rgb_topic: /cam_head/color/image
+    depth_topic: /cam_head/depth/image
+    depth_compressed_topic: /cam_head/depth/image/compressedDepth
+    width: 640
+    height: 480
+    launch_width: 640
+    launch_height: 480
+    launch_fps: 30
+    depth_near_mm: 250.0
+    depth_far_mm: 4000.0
+    enable_imu: false
+
+  base:
+    launch_name: cam_base
+    camera_model: D435i
+    serial_no: "335522071763"
+    rgb_topic: /cam_base/color/image/compressed
+    raw_rgb_topic: /cam_base/color/image
+    depth_topic: /cam_base/depth/image
+    depth_compressed_topic: /cam_base/depth/image/compressedDepth
+    width: 320
+    height: 240
+    launch_width: 424
+    launch_height: 240
+    launch_fps: 30
+    depth_near_mm: 250.0
+    depth_far_mm: 4000.0
+    enable_imu: false
